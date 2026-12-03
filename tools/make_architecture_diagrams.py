@@ -93,9 +93,9 @@ S.box(160, 150, 440, 220, "web.*  +  web_page.h",
       ["WiFi (hotspot or own AP), mDNS rslk.local", "/  /drive  /speed  /status  /cmd  /rec"])
 S.box(540, 150, 820, 220, "console.*", ["command interpreter (serial and web)", "telemetry, rec dump"])
 # behaviour
-S.box(cA[0], 260, cD[1], 345, "behavior.*",
+S.box(cA[0], 260, cD[1], 345, "behavior.*  +  odometry.*",
       ["modes IDLE / AUTO / MANUAL  ·  overtake state machine CRUISE → PASS_OUT → PASS_BACK",
-       "odometry (x, lane offset y, heading ψ)  ·  steering  ·  manual heading hold  ·  flight recorder"])
+       "odometry: encoders + gyro + accelerometer → x, offset y, ψ  ·  steering  ·  manual heading hold  ·  flight recorder"])
 # control
 S.box(cA[0], 385, cB[1], 455, "control.*  +  pid.h",
       ["setpoint ramps  ·  wheel-sync PID", "wheel speed PIDs + feedforward  ·  cal"])
@@ -103,7 +103,7 @@ S.box(cA[0], 385, cB[1], 455, "control.*  +  pid.h",
 S.box(cA[0], 500, cA[1], 550, "motors.*", ["DRV8838, 20 kHz PWM"])
 S.box(cB[0], 500, cB[1], 550, "encoders.*", ["PCNT, 4× quadrature"])
 S.box(cC[0], 500, cC[1], 550, "sonar.*", ["HC-SR04, median of 3"])
-S.box(cD[0], 500, cD[1], 550, "imu.*", ["BNO055, IMUPLUS"])
+S.box(cD[0], 500, cD[1], 550, "imu.*", ["BNO055: heading, accel"])
 # hardware
 S.box(cA[0], 590, cA[1], 640, "2 × DRV8838", ["left and right motors"], "hw")
 S.box(cB[0], 590, cB[1], 640, "Wheel encoders", ["A/B per wheel"], "hw")
@@ -131,7 +131,7 @@ S.arrow([(380, 385), (380, 345)], "wheel travel", (386, 369), anchor="start")
 S.arrow([(235, 455), (235, 500)], "PWM L, R", (241, 485), anchor="start")
 S.arrow([(380, 500), (380, 455)], "tick counts", (386, 485), anchor="start")
 S.arrow([(575, 500), (575, 345)], "distance", (581, 490), anchor="start")
-S.arrow([(745, 500), (745, 345)], "heading", (751, 490), anchor="start")
+S.arrow([(745, 500), (745, 345)], "heading, accel", (751, 490), anchor="start")
 # drivers <-> hardware
 S.arrow([(235, 550), (235, 590)], cls="ph")
 S.arrow([(405, 590), (405, 550)], cls="ph")
@@ -159,9 +159,9 @@ g01, g12, g23 = 219, 459, 734
 D.box(c[0][0], A[0], c[0][1], A[1], "HC-SR04 sonar", ["echo time"], "hw")
 D.box(c[1][0], A[0], c[1][1], A[1], "Sonar filter", ["median of 3, every 60 ms"])
 D.box(c[2][0], A[0], c[2][1], A[1], "Overtake state machine", ["CRUISE → PASS_OUT → BACK", "lane reference y_ref, ẏ_ref"])
-D.box(c[0][0], B[0], c[0][1], B[1], "BNO055 gyro", ["fused heading, 100 Hz"], "hw")
-D.box(c[1][0], B[0], c[1][1], B[1], "Heading filter", ["unwrap, reject jumps > 20°"])
-D.box(c[2][0], B[0], c[2][1], B[1], "Odometry", ["x, lane offset y, heading ψ", "(encoder ψ if no IMU)"])
+D.box(c[0][0], B[0], c[0][1], B[1], "BNO055 IMU", ["heading + linear accel"], "hw")
+D.box(c[1][0], B[0], c[1][1], B[1], "IMU filter", ["unwrap ψ, reject bad reads"])
+D.box(c[2][0], B[0], c[2][1], B[1], "Odometry (fused)", ["encoders + gyro + accel", "→ x, offset y, heading ψ"])
 D.box(c[3][0], A[0], c[3][1], B[1], "Steering", ["ψ_ref = atan2(ẏ_ref, v)", "  + atan2(y_ref − y, 20 cm)",
                                                 "turn = v · k · (ψ_ref − ψ)", "limited to 0.6 · v"])
 D.box(c[0][0], C[0], c[0][1], C[1], "Web page / console", ["user commands"], "ui")
@@ -180,7 +180,7 @@ D.arrow([(c[0][1], mid(A)), (c[1][0], mid(A))])
 D.arrow([(c[1][1], mid(A)), (c[2][0], mid(A))], "distance", (g12, mid(A) - 8))
 D.arrow([(c[2][1], mid(A)), (c[3][0], mid(A))], "y_ref, ẏ_ref", (g23, mid(A) - 8))
 D.arrow([(c[0][1], mid(B)), (c[1][0], mid(B))])
-D.arrow([(c[1][1], mid(B)), (c[2][0], mid(B))], "ψ", (g12, mid(B) - 8))
+D.arrow([(c[1][1], mid(B)), (c[2][0], mid(B))], "ψ, accel", (g12, mid(B) - 8))
 D.arrow([(c[2][1], mid(B)), (c[3][0], mid(B))], "y, ψ", (g23, mid(B) - 8))
 D.arrow([(xm[2], B[0]), (xm[2], A[1])], "x (passed yet?)", (xm[2] + 6, 170), anchor="start")
 # row C

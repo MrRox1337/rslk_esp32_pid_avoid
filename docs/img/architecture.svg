@@ -43,9 +43,9 @@ text{font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
 <text class="s" x="680.0" y="189.0" font-size="10.5" text-anchor="middle">command interpreter (serial and web)</text>
 <text class="s" x="680.0" y="204.0" font-size="10.5" text-anchor="middle">telemetry, rec dump</text>
 <rect class="box" x="160" y="260" width="660" height="85" rx="6" stroke-width="1.2"/>
-<text class="t" x="490.0" y="291.5" font-size="12" text-anchor="middle" font-weight="600">behavior.*</text>
+<text class="t" x="490.0" y="291.5" font-size="12" text-anchor="middle" font-weight="600">behavior.*  +  odometry.*</text>
 <text class="s" x="490.0" y="306.5" font-size="10.5" text-anchor="middle">modes IDLE / AUTO / MANUAL  ·  overtake state machine CRUISE → PASS_OUT → PASS_BACK</text>
-<text class="s" x="490.0" y="321.5" font-size="10.5" text-anchor="middle">odometry (x, lane offset y, heading ψ)  ·  steering  ·  manual heading hold  ·  flight recorder</text>
+<text class="s" x="490.0" y="321.5" font-size="10.5" text-anchor="middle">odometry: encoders + gyro + accelerometer → x, offset y, ψ  ·  steering  ·  manual heading hold  ·  flight recorder</text>
 <rect class="box" x="160" y="385" width="320" height="70" rx="6" stroke-width="1.2"/>
 <text class="t" x="320.0" y="409.0" font-size="12" text-anchor="middle" font-weight="600">control.*  +  pid.h</text>
 <text class="s" x="320.0" y="424.0" font-size="10.5" text-anchor="middle">setpoint ramps  ·  wheel-sync PID</text>
@@ -61,7 +61,7 @@ text{font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
 <text class="s" x="575.0" y="536.5" font-size="10.5" text-anchor="middle">HC-SR04, median of 3</text>
 <rect class="box" x="670" y="500" width="150" height="50" rx="6" stroke-width="1.2"/>
 <text class="t" x="745.0" y="521.5" font-size="12" text-anchor="middle" font-weight="600">imu.*</text>
-<text class="s" x="745.0" y="536.5" font-size="10.5" text-anchor="middle">BNO055, IMUPLUS</text>
+<text class="s" x="745.0" y="536.5" font-size="10.5" text-anchor="middle">BNO055: heading, accel</text>
 <rect class="hw" x="160" y="590" width="150" height="50" rx="6" stroke-width="1.2"/>
 <text class="t" x="235.0" y="611.5" font-size="12" text-anchor="middle" font-weight="600">2 × DRV8838</text>
 <text class="s" x="235.0" y="626.5" font-size="10.5" text-anchor="middle">left and right motors</text>
@@ -123,7 +123,7 @@ text{font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
 <text class="m" x="581" y="490" font-size="10.5" text-anchor="start">distance</text>
 <polyline class="ar" fill="none" stroke-width="1.6" points="745,500 745,345"/>
 <polygon class="ah" points="745,345 740.5,353 749.5,353"/>
-<text class="m" x="751" y="490" font-size="10.5" text-anchor="start">heading</text>
+<text class="m" x="751" y="490" font-size="10.5" text-anchor="start">heading, accel</text>
 <polyline class="ph" fill="none" stroke-width="1.6" points="235,550 235,590"/>
 <polygon class="phh" points="235,590 230.5,582 239.5,582"/>
 <polyline class="ph" fill="none" stroke-width="1.6" points="405,590 405,550"/>

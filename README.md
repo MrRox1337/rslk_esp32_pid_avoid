@@ -95,12 +95,13 @@ The finished robot weighs about 390 g.
 | **Low-pass filter (EMA)** | An exponential moving average that smooths the measured speed: `vel += VEL_ALPHA × (raw − vel)` |
 | **Wheel sync / sync error** | The difference between left and right wheel travel, compared with what the commanded turn should have produced. Zero means the robot has turned exactly as commanded |
 | **Heading (psi)** | The direction the robot points, relative to its direction at the start, in degrees. Positive = turned right |
-| **Odometry** | Working out position from wheel travel and heading. Gives the distance along the lane (x) and the lane offset (y) |
-| **Lane offset** | Sideways distance from the original line, in cm. Positive = right |
+| **Odometry** | Working out position from the encoders, gyro and accelerometer together. Gives the distance along the start line (x), the offset from it (y) and the heading, all relative to the start point |
+| **Start point** | The pose that x, y and heading are measured from: the power-on pose, or wherever **Set start point** (`setstart`) was last used. AUTO keeps to the line through it |
+| **Lane offset** | Sideways distance from the start line, in cm. Positive = right |
 | **Cruise speed** | AUTO mode's driving speed, set by the web slider and saved to flash |
 | **IMU / IMUPLUS** | Inertial measurement unit. IMUPLUS is the BNO055 mode that fuses the gyro and accelerometer on the chip, without the magnetometer |
 | **NVS / Preferences** | The ESP32's non-volatile storage in flash, where settings are saved |
-| **Flight recorder** | A RAM buffer of the last 60 s of driving data at 20 Hz, downloadable as CSV |
+| **Flight recorder** | A RAM buffer of up to 60 s of driving data at 20 Hz, downloadable as CSV. It's cleared each time AUTO starts. Manual drives are added to the current log |
 
 ## Electrical circuit diagram
 
@@ -155,7 +156,7 @@ the sonar and IMU drivers directly:
 | Layer | Modules | Job |
 |---|---|---|
 | Communication | `web.*`, `web_page.h`, `console.*` | Take commands from the web page, the serial monitor or the PID tuner. Web commands typed in the command box run through the same console interpreter |
-| Behaviour | `behavior.*` | Decide what the robot should do: the mode (IDLE, AUTO, MANUAL), the overtake state machine, odometry, steering, and the flight recorder. Its output is a speed and a turn |
+| Behaviour | `behavior.*`, `odometry.*` | Decide what the robot should do: the mode (IDLE, AUTO, MANUAL), the overtake state machine, steering, and the flight recorder. `odometry.*` fuses the encoders, gyro and accelerometer into the position from the start point. Its output is a speed and a turn |
 | Control | `control.*`, `pid.h` | Turn the speed and turn into wheel targets and hold the wheels on them: setpoint ramps, wheel-sync PID, wheel speed PIDs with feedforward |
 | Drivers | `motors.*`, `encoders.*`, `sonar.*`, `imu.*` | Talk to the hardware: PWM out, encoder counts, sonar distance, gyro heading |
 | Alongside | `settings.*`, `config.h` | `config.h` holds the pins and defaults. `settings.*` saves and restores tuned values in flash |
@@ -171,14 +172,14 @@ One pass of the control loop, from the sensors to the motors:
 <p align="center">
   <img src="docs/img/data_flow.svg" alt="Data flow from sonar, gyro and encoders through odometry, steering, mode select, ramps and PIDs to the motors, with the encoders closing the loop" width="860"><br>
   <em>Figure 4. Data flow through one control loop pass. Drawn from the source: <code>avoidStep()</code>,
-  <code>steer()</code> and <code>odoUpdate()</code> in <a href="behavior.cpp">behavior.cpp</a>, and
+  <code>steer()</code> in <a href="behavior.cpp">behavior.cpp</a>, <code>odoUpdate()</code> in <a href="odometry.cpp">odometry.cpp</a>, and
   <code>controlStep()</code> in <a href="control.cpp">control.cpp</a>. The variable names match the code and the
   flight recorder's CSV columns.</em>
 </p>
 
 1. **Sensing.** The sonar distance goes through a median-of-3 filter. The BNO055 heading is unwrapped, and impossible
    jumps are rejected. The PCNT counters give each wheel's travel in ticks.
-2. **Odometry** combines wheel travel with the heading into the distance along the lane (x), the lane offset (y) and the
+2. **Odometry** fuses wheel travel, the gyro heading and the accelerometer into the distance along the lane (x), the lane offset (y) and the
    heading (ψ).
 3. **The overtake state machine** watches the sonar distance and x. It produces a lane reference y_ref that eases from 0
    out to 30 cm and back.
@@ -247,18 +248,39 @@ If there's no `wifi_secrets.h`, or the robot can't join within 15 s, it creates 
 - SSID: `RSLK-ESP32`
 - Password: `rslk1234`
 
-Join it and open **http://192.168.4.1**. The robot stops whenever the WiFi link drops. The page has:
+Join it and open **http://192.168.4.1**. The robot stops whenever the WiFi link drops.
 
-- **Live status:** mode, distance, target and actual speed of each wheel, sync error, PWM, lane offset, and IMU heading.
-- **Buttons:** GO, STOP, Calibrate, Gains, Save, and Log (downloads the flight recorder as CSV).
-- **Hold-to-drive pad with a speed slider.**
-  - The slider also sets the AUTO cruise speed. It's saved to flash 3 s after you stop moving it, and restored when the page loads.
-  - The robot stops when you release the button, after 500 ms without updates, or when the WiFi link drops.
-- **Command box:** accepts any console command and shows its output.
+The page is laid out for a laptop screen in three columns. It drops to two columns on narrower windows, and to one on a
+phone:
+
+| Area | What it has |
+|---|---|
+| Top bar | Mode, link status, the **Telemetry** checkbox, **Download log**, **Clear log**, **Set start point**, **GO (auto)** and **STOP**. Space or Esc also stops the robot |
+| Left column | Live status (distance, lane offset, heading, sync error, wheel targets and speeds, PWM, log length), and the hold-to-drive pad with the speed slider |
+| Middle column | Live graphs: both wheels' target and measured speed together, each wheel on its own, and the **offset from lane** during AUTO, with the original and passing lanes marked. A window option shows the last 10 s, the last 30 s or the whole log |
+| Right column | Settings: wheel PID gains and integral zone, the wheel-sync on/off switch and its gains, acceleration, and serial telemetry rate. Below that, **Save to flash**, **Reload saved**, **Calibrate…** and **Factory defaults…**, then the console |
+
+- **Settings:** each one applies as soon as you change it. An *unsaved* badge appears until you press **Save to flash**.
+  Every change also shows in the console as the equivalent command, such as `kp 0.15`, so you can see what it did.
+- **Calibrate** and **Factory defaults** ask for confirmation first. Calibrate reminds you to lift the wheels.
+- **Speed slider:** also sets the AUTO cruise speed. It's saved to flash 3 s after you stop moving it, and restored when
+  the page loads.
+- **Drive pad:** the robot stops when you release the button, after 500 ms without updates, or when the WiFi link drops.
+- **Clear log** empties the flight recorder at any time. It asks first if the log hasn't been downloaded.
+- **Set start point** (also next to the offset graph) makes the robot's current position and heading the start point.
+  Offset, distance along the line and heading all become 0. After that, moving the robot, by driving or by hand,
+  changes the offset, and the next AUTO run steers back onto the line through the start point.
+- **Offset graph:** the offset from the start line over time, in every mode, with the start line and the passing lane
+  dashed. Above it: the current offset, the distance along the line, the heading and the AUTO phase.
+- **Telemetry checkbox:** while it's ticked, the graphs stream the flight recorder at 20 Hz. Starting AUTO also checks
+  whether you've downloaded the current log. If you haven't, it offers to download it first, because **every AUTO run
+  starts a new log**. The page remembers the setting in the browser.
 
 ## Auto mode (overtaking)
 
-`go` starts AUTO mode. The lane is the line the robot is pointing along at that moment, and odometry keeps it on that line.
+`go` starts AUTO mode. The lane is the line through the **start point** (the power-on pose, or the last **Set start point**),
+in the direction the robot faced there. If the robot has been moved since, AUTO first steers back onto that line. Press
+**Set start point** just before GO to make the lane wherever the robot is now.
 
 1. **Cruise**: drive straight at the slider speed.
 2. **Overtake**: when the sonar sees something closer than `PASS_CM` (60 cm), the robot pulls out smoothly to a passing lane
@@ -434,6 +456,7 @@ loop needs a correct `MAX_TPS`, sync needs a good wheel loop, and steering needs
 | `TICKS_PER_CM` | `config.h` | 65.5 | Encoder ticks per cm of travel | Odometry distance differs from a tape measure → set it to ticks ÷ measured cm | Drive 2 m in a straight line and measure |
 | `TRACK_CM` | `config.h` | 14.1 | Distance between the wheel centres. Used for the encoder heading | Without a BNO055: a 360° spin reads more or less than 360° → scale it by reading ÷ 360 | Spin 10 turns and check `enc_heading_deg` with `rec` |
 | `IMU_SIGN` | `config.h` | +1 | Direction of the BNO055 heading | The heading goes down when turning right → set it to −1 | `imu` while turning the robot by hand |
+| IMU axes | learned by driving, then `save` | `IMU_FWD_AXIS` / `IMU_RIGHT_AXIS` | Which BNO055 axes are the robot's forward and right | `imu` still says *default* → drive a few starts and stops plus some turns (an overtake run does both), then `save` | `imu` |
 
 ### 2. Wheel speed loop
 
@@ -503,36 +526,59 @@ Fit the BNO055 first: without it, steering works from encoder heading, which dri
 | `SPEED_SAVE_MS` | `config.h` | 3000 ms | Saves the slider once it's been still this long | – |
 | `REC_MS`, `REC_SECONDS` | `config.h` | 50 ms, 60 s | Flight recorder rate and length | Uses RAM: 32 bytes per sample, about 38 KB at the defaults |
 | `WIFI_CONNECT_MS` | `config.h` | 15 s | How long to try the hotspot before starting its own network | Slow hotspot → raise it |
+| `IMU_ACC_MS` | `config.h` | 20 ms | Accelerometer read rate for position fusion | Lower costs I2C time in the main loop |
+| `ODO_ENC_TRUST` | `config.h` | 0.5 | How hard velocity follows the encoders while the wheels turn (per 20 ms step) | Offset jumps while driving → raise it |
+| `STILL_ACC`, `STILL_MS` | `config.h` | 0.08 m/s², 300 ms | Jitter and time below which the robot counts as still | Offset creeps while parked → raise `STILL_ACC`. Slow hand moves get missed → lower it |
+| `ODO_IMU_LEAK_S` | `config.h` | 4 s | Decay of accelerometer-only velocity while carried | Long carries come up short → raise it. Offset creeps after a carry → lower it |
+| `IMU_USE_MAG` | `config.h` | false | Adds the magnetometer (NDOF mode) for an absolute heading | Only outdoors or away from steel and motors |
 
 ## Kalman filtering of IMU and encoders
 
-**No. The firmware has no Kalman filter.** The IMU and the encoders are combined by giving each one the job it's better
-at, not by statistical fusion:
+**Not a Kalman filter, but a complementary filter that fuses all three: encoders, gyro and accelerometer**
+([`odometry.cpp`](odometry.cpp)). Each sensor covers what the others can't:
 
 | Quantity | Source | Why |
 |---|---|---|
-| Heading | BNO055 gyro | Wheel slip and gearbox play don't affect it, and it drifts very little over a run |
-| Distance travelled | Encoders | Precise (65.5 ticks/cm). Slip errors are small and only affect position through sin(heading) |
-| Lane offset | Encoder distance × sin(gyro heading), integrated every loop | Dead reckoning in [`behavior.cpp`](behavior.cpp) |
+| Heading | BNO055 gyro (encoders if there's no IMU) | Wheel slip and gearbox play don't affect it, and it drifts very little over a run |
+| Velocity while the wheels turn | Encoders, with the accelerometer filling in between samples | Encoders are precise and don't drift |
+| Velocity while the wheels don't turn (picked up and carried, slid) | Accelerometer, integrated | The only sensor that sees this motion |
+| Position (x, offset y) | Velocity integrated in the start-point frame | Relative to the start point, see **Set start point** |
 
-Filtering that *does* happen:
+How it works, at 50 Hz:
 
-- **Inside the BNO055.** In IMUPLUS mode the sensor runs Bosch's own fusion of gyro and accelerometer on the chip (the
-  algorithm isn't published). The firmware reads its finished heading at 100 Hz. The magnetometer is deliberately off,
-  because the motors and steel nearby bend the magnetic field indoors.
+1. **Accelerometer to the start-point frame.** The BNO055's linear acceleration (gravity removed) is projected onto the
+   robot's forward and right directions, made level using the gravity vector, then rotated by the gyro heading.
+2. **Which IMU axes are forward and right** is learned while driving. Forward acceleration is correlated with the
+   commanded acceleration, and sideways acceleration with the centripetal acceleration in turns (speed × turn rate). So
+   it works however the BNO055 is mounted. Until it has learned them, it uses `IMU_FWD_AXIS` / `IMU_RIGHT_AXIS`. `imu`
+   shows them, and `save` stores them.
+3. **Velocity** is integrated from that acceleration. While the wheels drive or roll, it's pulled strongly towards the
+   encoder velocity (`ODO_ENC_TRUST`), so driving accuracy is the same as before.
+4. **Still detection stops drift.** The robot counts as still when the acceleration barely jitters (`STILL_ACC`), it
+   isn't turning and the wheels aren't moving, for `STILL_MS`. Then velocity is set to zero, and the accelerometer's
+   offset is re-learned. On this robot that offset is about −0.41 m/s² on one axis. Without removing it, the position
+   drifted 3 m in 40 s on the bench; with it, the position held within 0.1 cm over 40 s.
+5. **Carried motion** is integrated from the accelerometer alone, with a slow leak (`ODO_IMU_LEAK_S`) as a safety net.
+   Double-integrating an accelerometer always drifts, so short moves of a few seconds are tracked to within centimetres,
+   but long carries become less accurate. Set the robot down and let it settle before relying on the offset.
+
+**Magnetometer:** off by default (IMUPLUS mode). Setting `IMU_USE_MAG = true` switches the BNO055 to NDOF mode, which
+adds the magnetometer for an absolute (compass) heading. Indoors, the motors and nearby steel bend the magnetic field, so
+the heading can jump. Calibrate by moving the robot in a figure 8, and check with `imu`.
+
+Other filtering:
+
+- **Inside the BNO055:** Bosch's on-chip fusion (algorithm not published) provides the heading, the gravity vector and
+  the linear acceleration.
 - **Wheel speed:** a first-order low-pass filter on the encoder-derived speed (`VEL_ALPHA`).
 - **Sonar:** a median of the last 3 readings, which rejects single bad echoes.
-- **Bad IMU readings:** a heading jump larger than the robot can physically turn in 10 ms is discarded. After 50 bad reads
-  in a row, odometry falls back to encoder heading.
+- **Bad IMU readings:** a heading jump larger than the robot can physically turn in 10 ms is discarded, as are
+  impossible accelerations. After 50 bad heading reads in a row, odometry falls back to the encoders.
 
-**Why there's no Kalman filter yet:** the gyro alone holds the line within what a tape measure can detect over a full
-overtake (see [Left-right error elimination](#left-right-error-elimination)). A Kalman filter would pay off for:
-
-- **Long runs**, where slow gyro drift starts to add up and the encoders could correct it on straight sections.
-- **Detecting wheel slip**, by comparing encoder and gyro turn rates.
-
-The flight recorder already logs both headings side by side (`heading_deg`, `enc_heading_deg`), which is the data needed
-to tune one.
+**Why not a full Kalman filter:** the complementary filter has three tuning values with a clear meaning, and it already
+holds the line to within what a tape measure can detect over an overtake. A Kalman filter would mainly help on long runs,
+where it could correct slow gyro drift with the encoders on straight sections, or to estimate wheel slip. The flight
+recorder logs both headings side by side (`heading_deg`, `enc_heading_deg`), which is the data needed to tune one.
 
 ## Console commands
 
@@ -551,8 +597,10 @@ The same commands work over serial and on the web page.
 | `cruise X` | Cruise speed in AUTO mode |
 | `tele 0/1/N` | Turn serial telemetry off / on, or on every `N` ms (N ≥ 10). Works with the Serial Plotter |
 | `gains` | Print the current values |
-| `imu` | Print the BNO055 heading and calibration. Turning right should increase it; if not, set `IMU_SIGN = -1` |
-| `rec` | Print the flight recorder (last drive, up to 60 s at 20 Hz) as CSV. Also available at `/rec` and through the Log button on the web page |
+| `imu` | Print the BNO055 heading, calibration and acceleration, plus the fused position, velocity, accelerometer offset and learned IMU axes. Turning right should increase the heading; if not, set `IMU_SIGN = -1` |
+| `setstart` | Make the current position and heading the start point (offset, distance and heading = 0) |
+| `clearlog` | Empty the flight recorder |
+| `rec` | Print the flight recorder as CSV (up to 60 s at 20 Hz, cleared when AUTO starts). Also available at `/rec` and through **Download log** on the web page |
 | `save` / `load` | Write the current values to flash / reload the saved ones |
 | `defaults` | Erase the saved values and reboot with the `config.h` defaults |
 
@@ -569,8 +617,9 @@ Saved values take priority over `config.h`. If you change a default in `config.h
 | `encoders.*` | PCNT quadrature counting |
 | `control.*` | Wheel and sync PIDs, ramps, `drive()`, `calibrate()` |
 | `sonar.*` | HC-SR04 with median-of-3 filter |
-| `imu.*` | BNO055 heading (IMUPLUS mode, 100 Hz), falls back to encoders |
-| `behavior.*` | IDLE / AUTO / MANUAL modes, overtake state machine, odometry, flight recorder |
+| `imu.*` | BNO055 heading (100 Hz), turn rate, linear acceleration and gravity (50 Hz) |
+| `odometry.*` | Position from the start point: encoders + gyro + accelerometer (complementary filter), axis learning |
+| `behavior.*` | IDLE / AUTO / MANUAL modes, overtake state machine, steering, flight recorder |
 | `console.*` | Command interpreter (serial and web), telemetry |
 | `settings.*` | Saving and loading settings in flash |
 | `web.*`, `web_page.h` | WiFi (hotspot or own access point), HTTP endpoints, control page |
@@ -591,7 +640,7 @@ python tools/make_circuit_diagram.py    # Figure 2; update it if you change the 
 python tools/make_architecture_diagrams.py   # Figures 3 and 4; update them if you change the module structure
 ```
 
-To plot a new floor run, download it with the web page's **Log** button, save it over `logs/rslk_run_2.csv` (or change the
+To plot a new floor run, download it with the web page's **Download log** button, save it over `logs/rslk_run_2.csv` (or change the
 path in the script), and run the first command again.
 
 ## FAQ
