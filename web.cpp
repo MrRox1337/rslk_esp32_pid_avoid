@@ -10,10 +10,12 @@
 #include "settings.h"
 #include "imu.h"
 #include "web_page.h"
+#include "pid.h"
 
 static WebServer server(80);
 static volatile bool clientDropped = false;   // set from WiFi event task
 static unsigned long speedChangedAt = 0;      // pending slider save (0 = none)
+static uint32_t bootId = 0;                   // random per boot, so the page can tell logs apart
 
 static void handleRoot() { server.send_P(200, "text/html", INDEX_HTML); }
 
@@ -60,12 +62,47 @@ static void handleRec() {           // flight recorder as a CSV download, stream
 }
 
 static void handleStatus() {
-  char j[256];
+  char j[400];
   snprintf(j, sizeof(j),
            "{\"mode\":\"%s\",\"dist\":%.1f,\"tgtL\":%.0f,\"velL\":%.0f,\"tgtR\":%.0f,\"velR\":%.0f,"
-           "\"sync\":%.0f,\"outL\":%d,\"outR\":%d,\"cruise\":%d,\"lane\":%.1f,\"hdg\":%.1f,\"imu\":%d}",
+           "\"sync\":%.0f,\"outL\":%d,\"outR\":%d,\"cruise\":%d,\"lane\":%.1f,\"hdg\":%.1f,\"imu\":%d,"
+           "\"boot\":%lu,\"run\":%d,\"recN\":%d,\"recS\":%.1f,\"dirty\":%d,\"x\":%.1f,\"psi\":%.1f,\"moving\":%d}",
            modeName(), distCm, tgtL, velL, tgtR, velR, syncErr, outL, outR, CRUISE_SPEED, laneY,
-           degrees(imuHeading()), imuOk);
+           degrees(imuHeading()), imuOk, (unsigned long)bootId, recRun(), recCount(),
+           recCount() * REC_MS / 1000.0, settingsDirty, odoX, degrees(odoPsi), odoMoving());
+  server.send(200, "application/json", j);
+}
+
+// Live graph data: recorder rows from absolute index "from" onwards (at most LIVE_MAX per reply).
+// A page that asks for an index the log no longer has (new run, overflow) gets the oldest held.
+static void handleLive() {
+  constexpr int LIVE_MAX = 200;
+  long from = server.arg("from").toInt(), oldest = recOldest(), total = recTotal();
+  if (from < oldest || from > total) from = oldest;
+  long to = min(total, from + LIVE_MAX);
+  String out;
+  out.reserve(120 + (to - from) * 52);
+  char row[96];
+  snprintf(row, sizeof(row), "{\"boot\":%lu,\"run\":%d,\"from\":%ld,\"next\":%ld,\"more\":%d,\"s\":[",
+           (unsigned long)bootId, recRun(), from, to, to < total);
+  out = row;
+  for (long k = from; k < to; k++) {
+    if (recLive(k, row, sizeof(row))) { if (k > from) out += ','; out += row; }
+  }
+  out += "]}";
+  server.send(200, "application/json", out);
+}
+
+// Current tunable values, to fill the settings panel.
+static void handleConfig() {
+  char j[400];
+  snprintf(j, sizeof(j),
+           "{\"kp\":%g,\"ki\":%g,\"kd\":%g,\"iz\":%g,\"sp\":%g,\"si\":%g,\"sd\":%g,\"sync\":%d,"
+           "\"acc\":%g,\"cruise\":%d,\"maxTps\":%.1f,\"tele\":%d,\"teleMs\":%u,\"dirty\":%d,"
+           "\"laneCm\":%g,\"side\":%d,\"passCm\":%g,\"recSec\":%d}",
+           pidL.kp, pidL.ki, pidL.kd, pidL.iZone, pidSync.kp, pidSync.ki, pidSync.kd, syncEnabled,
+           ACCEL_TPS2, CRUISE_SPEED, MAX_TPS, telemetry, teleMs, settingsDirty,
+           LANE_CM, PASS_SIDE, PASS_CM, REC_SECONDS);
   server.send(200, "application/json", j);
 }
 
@@ -77,6 +114,7 @@ static void startOwnAP() {
 }
 
 void webBegin() {
+  bootId = esp_random();
   WiFi.setHostname(HOSTNAME);
 #ifdef WIFI_SSID
   WiFi.mode(WIFI_STA);
@@ -114,6 +152,8 @@ void webBegin() {
   server.on("/status", handleStatus);
   server.on("/speed", handleSpeed);
   server.on("/rec", handleRec);
+  server.on("/live", handleLive);
+  server.on("/config", handleConfig);
   server.onNotFound([]() { server.sendHeader("Location", "/"); server.send(302); });
   server.begin();
 }
