@@ -1,6 +1,6 @@
 #pragma once
 // Persistent settings in flash (NVS via Preferences): survive power cycles.
-// Stored: wheel PID, sync PID, sync on/off, MAX_TPS, FLIP_ENC_L/R, CRUISE_SPEED.
+// Stored: wheel PID, sync PID, sync on/off, MAX_TPS, FLIP_ENC_L/R, CRUISE_SPEED, learned IMU axes.
 // Anything never saved falls back to the defaults in config.h.
 #include <Arduino.h>
 

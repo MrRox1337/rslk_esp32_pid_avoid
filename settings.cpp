@@ -2,6 +2,7 @@
 #include <Preferences.h>
 #include "config.h"
 #include "control.h"
+#include "odometry.h"
 
 static Preferences prefs;
 static constexpr char NS[] = "rslk";     // NVS namespace (max 15 chars, keys too)
@@ -25,6 +26,8 @@ void settingsLoad(Print &out) {
   FLIP_ENC_L  = prefs.getBool("flipEncL", FLIP_ENC_L);
   FLIP_ENC_R  = prefs.getBool("flipEncR", FLIP_ENC_R);
   CRUISE_SPEED = prefs.getInt("cruise", CRUISE_SPEED);
+  float ax[6];
+  if (prefs.getBytesLength("axes") == sizeof(ax)) { prefs.getBytes("axes", ax, sizeof(ax)); odoAxesSet(ax, ax + 3); }
   prefs.end();
   settingsDirty = false;
   out.println(any ? "Settings loaded from flash." : "No saved settings; using config.h defaults.");
@@ -45,6 +48,7 @@ void settingsSave(Print &out) {
   prefs.putBool("flipEncL", FLIP_ENC_L);
   prefs.putBool("flipEncR", FLIP_ENC_R);
   prefs.putInt("cruise", CRUISE_SPEED);
+  if (odoAxesLearned()) { float ax[6]; odoAxesGet(ax, ax + 3); prefs.putBytes("axes", ax, sizeof(ax)); }
   prefs.end();
   settingsDirty = false;
   out.println("Settings saved to flash.");

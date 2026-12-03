@@ -40,6 +40,17 @@ constexpr float TRACK_CM     = 14.1f;   // wheel centre to wheel centre
 constexpr int      IMU_SIGN = +1;       // flip to -1 if "imu" heading decreases when turning right
 constexpr uint16_t IMU_MS   = 10;       // read rate (BNO055 fusion runs at 100 Hz)
 constexpr float    HOLD_GAIN = 1.0f;    // manual straight driving: turn = |speed| * gain * heading drift (rad)
+// Position fusion (odometry.cpp): encoders + gyro + accelerometer.
+constexpr bool     IMU_USE_MAG = false;  // true = NDOF mode, adds the magnetometer (absolute heading, but the
+                                         // motors and steel nearby bend the field indoors; calibrate with a figure 8)
+constexpr uint16_t IMU_ACC_MS = 20;      // linear-acceleration read rate (50 Hz)
+constexpr float    ODO_ENC_TRUST = 0.5f; // per step, how hard velocity is pulled to the encoders while the wheels turn
+constexpr float    STILL_ACC = 0.08f;    // m/s^2: acceleration jitter below this, and not turning, counts as still...
+constexpr uint16_t STILL_MS  = 300;      // ...after this long: velocity is reset to zero and the accel offset learned
+constexpr float    ODO_IMU_LEAK_S = 4;   // s: accelerometer-only velocity decays with this time constant
+// Robot forward / right in the BNO055's own axes, used until driving has learned them (see "imu")
+constexpr float IMU_FWD_AXIS[3]   = {1, 0, 0};
+constexpr float IMU_RIGHT_AXIS[3] = {0, -1, 0};
 
 // ======================= OBSTACLE AVOIDANCE =======================
 inline int CRUISE_SPEED = 150;          // web speed slider; saved to flash on change

@@ -3,44 +3,15 @@
 #include "control.h"
 #include "sonar.h"
 #include "imu.h"
+#include "odometry.h"
 
 Mode mode = IDLE;
 AvoidState avoidState = CRUISE;
-float laneY = 0;
 
 static unsigned long stateT0 = 0;
 static float manSpeed = 0, manTurn = 0;
 static bool  deadmanOn = false;
 static unsigned long lastManual = 0;
-
-// ---------- lane odometry ----------
-// x = distance along the lane, laneY = sideways offset, psi = heading. cm / rad, + = right.
-// Distance comes from the encoders; heading from the BNO055 gyro if present (wheel slip and
-// gearbox play fool the encoders, not the gyro). encPsi is the encoder-only heading, for the log.
-static float odoX = 0, odoPsi = 0, encPsi = 0, lastImu = 0;
-static long  odoL = 0, odoR = 0;
-
-static void odoReset() {
-  odoX = laneY = odoPsi = encPsi = 0;
-  getPositions(odoL, odoR);
-  lastImu = imuHeading();
-}
-
-static void odoUpdate() {
-  long l, r;
-  getPositions(l, r);
-  float dL = (l - odoL) / TICKS_PER_CM, dR = (r - odoR) / TICKS_PER_CM;
-  odoL = l; odoR = r;
-  float ds = (dL + dR) / 2, dEnc = (dL - dR) / TRACK_CM;
-  encPsi += dEnc;
-  float imu = imuHeading();
-  float dPsi = imuOk ? imu - lastImu : dEnc;
-  lastImu = imu;
-  float mid = odoPsi + dPsi / 2;
-  odoX  += ds * cosf(mid);
-  laneY += ds * sinf(mid);
-  odoPsi += dPsi;
-}
 
 // ---------- overtake ----------
 static float passEndX = 0;        // odoX at which the obstacle is cleared
@@ -78,9 +49,9 @@ void stopRobot() {
 }
 
 void startAuto() {
+  recClear();                 // every AUTO run starts a fresh log
   mode = AUTO;
-  deadmanOn = false;
-  odoReset();                 // the lane is wherever the robot is pointing now
+  deadmanOn = false;          // the lane is the start point's line (setStartPoint), not where GO was pressed
   setAvoidState(CRUISE);
 }
 
@@ -139,14 +110,21 @@ struct Sample {
 static constexpr int REC_N = REC_SECONDS * 1000 / REC_MS;
 static Sample rec[REC_N];
 static int recHead = 0, recLen = 0;
+static long recTot = 0;                  // samples written since the log was cleared (absolute index)
+static uint16_t recRunNo = 0;            // increments every time the log is cleared
+static uint32_t recT0 = 0;               // millis() when the log was cleared
+
+void recClear() {
+  recHead = recLen = 0;
+  recTot = 0;
+  recRunNo++;
+  recT0 = millis();
+}
 
 static void recordStep() {
   static unsigned long last = 0;
-  static Mode lastMode = IDLE;
   unsigned long now = millis();
-  if (mode != IDLE && lastMode == IDLE) recHead = recLen = 0;   // new drive, new log
-  lastMode = mode;
-  if (mode == IDLE || now - last < REC_MS) return;
+  if ((mode == IDLE && !odoMoving()) || now - last < REC_MS) return;   // also logs being carried
   last = now;
   Sample &s = rec[recHead];
   s = {now, (uint8_t)mode, (uint8_t)avoidState,
@@ -157,9 +135,22 @@ static void recordStep() {
        (int16_t)outL, (int16_t)outR, (int16_t)constrain(syncErr, -32000, 32000), (int16_t)(distCm * 10)};
   recHead = (recHead + 1) % REC_N;
   if (recLen < REC_N) recLen++;
+  recTot++;
 }
 
-int recCount() { return recLen; }
+int  recCount()  { return recLen; }
+long recTotal()  { return recTot; }
+long recOldest() { return recTot - recLen; }
+int  recRun()    { return recRunNo; }
+
+bool recLive(long k, char *buf, size_t n) {
+  if (k < recOldest() || k >= recTot) return false;
+  const Sample &s = rec[(recHead - (int)(recTot - k) + REC_N) % REC_N];
+  int m = s.mode == AUTO ? 1 + s.state : s.mode == MANUAL ? 4 : 0;
+  snprintf(buf, n, "[%lu,%d,%d,%d,%d,%d,%d,%d,%d,%d]", (unsigned long)(s.ms - recT0), m,
+           s.tgtL, s.velL, s.tgtR, s.velR, s.outL, s.outR, s.y, s.x);
+  return true;
+}
 
 void recHeader(char *buf, size_t n) {
   snprintf(buf, n, "t_s,mode,x_cm,y_cm,heading_deg,enc_heading_deg,tgtL,velL,tgtR,velR,outL,outR,syncErr,dist_cm\n");
@@ -167,16 +158,17 @@ void recHeader(char *buf, size_t n) {
 
 void recLine(int i, char *buf, size_t n) {
   static const char *names[] = {"idle", "cruise", "overtake", "merge", "manual"};
-  const Sample &first = rec[(recHead - recLen + REC_N) % REC_N];
   const Sample &s = rec[(recHead - recLen + i + REC_N) % REC_N];
   int m = s.mode == AUTO ? 1 + s.state : s.mode == MANUAL ? 4 : 0;
   snprintf(buf, n, "%.2f,%s,%.1f,%.1f,%.1f,%.1f,%d,%d,%d,%d,%d,%d,%d,%.1f\n",
-           (s.ms - first.ms) / 1000.0, names[m], s.x / 10.0, s.y / 10.0, s.psi / 10.0, s.encPsi / 10.0,
+           (s.ms - recT0) / 1000.0, names[m], s.x / 10.0, s.y / 10.0, s.psi / 10.0, s.encPsi / 10.0,
            s.tgtL, s.velL, s.tgtR, s.velR, s.outL, s.outR, s.sync, s.dist / 10.0);
 }
 
+void setStartPoint() { odoSetStart(); }
+
 void behaviorStep() {
-  odoUpdate();
+  odoUpdate(mode != IDLE);
   if (deadmanOn && millis() - lastManual > WEB_DRIVE_TIMEOUT_MS) stopRobot();
 
   if (mode == AUTO) {

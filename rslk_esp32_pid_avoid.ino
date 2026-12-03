@@ -41,6 +41,7 @@ void setup() {
   encodersBegin();
   sonarBegin();
   imuBegin(Serial);       // robot should be still while the gyro settles
+  setStartPoint();        // the power-on pose is the start point until "setstart"
   webBegin();
 
   Serial.println("RSLK + ESP32 ready. Type 'cal' first, then 'go'.");

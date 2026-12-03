@@ -8,6 +8,11 @@ bool imuOk = false;
 static Adafruit_BNO055 *bno = nullptr;
 static float lastRaw = 0, total = 0;   // degrees
 static uint8_t badReads = 0;
+static float rate = 0;                 // rad/s, low-passed, + = turning right
+static float acc[3] = {0, 0, 0};       // linear acceleration (gravity removed), m/s^2, sensor frame
+static float grav[3] = {0, 0, 9.8f};   // gravity direction, sensor frame
+static float accDt = 0;
+static bool  accNew = false;
 
 void imuBegin(Print &out) {
   // Idle I2C lines must sit HIGH (pull-ups on the sensor board). LOW = unpowered or miswired.
@@ -45,7 +50,7 @@ void imuBegin(Print &out) {
   }
 
   bno = new Adafruit_BNO055(55, addr, &Wire);
-  if (!bno->begin(OPERATION_MODE_IMUPLUS)) {
+  if (!bno->begin(IMU_USE_MAG ? OPERATION_MODE_NDOF : OPERATION_MODE_IMUPLUS)) {
     out.println("IMU: BNO055 did not start, using encoder heading.");
     return;
   }
@@ -53,12 +58,33 @@ void imuBegin(Print &out) {
   lastRaw = bno->getVector(Adafruit_BNO055::VECTOR_EULER).x();
   total = 0;
   imuOk = true;
-  out.printf("IMU: BNO055 at 0x%02X, IMUPLUS mode. Heading from the gyro.\n", addr);
+  out.printf("IMU: BNO055 at 0x%02X, %s mode. Heading from the gyro, position also from the accelerometer.\n",
+             addr, IMU_USE_MAG ? "NDOF (with magnetometer)" : "IMUPLUS");
+}
+
+static void readAccel() {
+  static unsigned long last = 0, lastGrav = 0;
+  unsigned long now = millis();
+  if (now - last < IMU_ACC_MS) return;
+  imu::Vector<3> a = bno->getVector(Adafruit_BNO055::VECTOR_LINEARACCEL);
+  if (fabsf(a.x()) > 50 || fabsf(a.y()) > 50 || fabsf(a.z()) > 50) return;   // bad read
+  if (now - lastGrav >= 100) {                     // tilt changes slowly: read gravity at 10 Hz
+    imu::Vector<3> g = bno->getVector(Adafruit_BNO055::VECTOR_GRAVITY);
+    if (g.magnitude() > 5) { grav[0] = g.x(); grav[1] = g.y(); grav[2] = g.z(); }
+    lastGrav = now;
+  }
+  acc[0] = a.x(); acc[1] = a.y(); acc[2] = a.z();
+  accDt = last ? (now - last) / 1000.0f : 0;
+  last = now;
+  accNew = true;
 }
 
 void imuUpdate() {
   static unsigned long last = 0;
-  if (!imuOk || millis() - last < IMU_MS) return;
+  if (!imuOk) return;
+  readAccel();
+  if (millis() - last < IMU_MS) return;
+  float dtH = (millis() - last) / 1000.0f;
   last = millis();
 
   float raw = bno->getVector(Adafruit_BNO055::VECTOR_EULER).x();   // 0..360 deg
@@ -73,6 +99,17 @@ void imuUpdate() {
   badReads = 0;
   lastRaw = raw;
   total += d;
+  if (dtH > 0 && dtH < 0.1f) rate += 0.3f * (radians(d) * IMU_SIGN / dtH - rate);
+}
+
+float imuRate() { return rate; }
+
+bool imuAccel(float a[3], float g[3], float &dt) {
+  if (!imuOk || !accNew) return false;
+  accNew = false;
+  for (int i = 0; i < 3; i++) { a[i] = acc[i]; g[i] = grav[i]; }
+  dt = accDt;
+  return true;
 }
 
 float imuHeading() { return radians(total) * IMU_SIGN; }
@@ -81,6 +118,9 @@ void imuStatus(Print &out) {
   if (!imuOk) { out.println("IMU: not available (encoder heading in use)"); return; }
   uint8_t sys, gyro, accel, mag;
   bno->getCalibration(&sys, &gyro, &accel, &mag);
-  out.printf("IMU heading %.1f deg (turn right -> should increase)  calib gyro %u/3 accel %u/3\n",
-             degrees(imuHeading()), gyro, accel);
+  out.printf("IMU heading %.1f deg (turn right -> should increase)  calib gyro %u/3 accel %u/3%s\n",
+             degrees(imuHeading()), gyro, accel,
+             IMU_USE_MAG ? (mag == 3 ? "  mag 3/3" : "  mag not calibrated (move it in a figure 8)") : "");
+  out.printf("IMU linear accel %.2f %.2f %.2f m/s^2 (sensor frame), turn rate %.2f rad/s\n",
+             acc[0], acc[1], acc[2], rate);
 }

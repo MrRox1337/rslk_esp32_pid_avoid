@@ -8,7 +8,7 @@
 
 TeePrint con;
 bool telemetry = true;
-static uint16_t teleMs = TELEMETRY_MS;   // "tele N" (N >= 10) sets the period
+uint16_t teleMs = TELEMETRY_MS;        // "tele N" (N >= 10) sets the period
 static unsigned long restartAt = 0;   // deferred reboot so the web reply gets sent first
 
 size_t TeePrint::write(uint8_t c) {
@@ -23,7 +23,8 @@ size_t TeePrint::write(const uint8_t *b, size_t n) {
 }
 
 void printHelp() {
-  con.println("go | stop | m S T (manual speed,turn) | cal | sync 0/1 | tele 0/1/ms | rec (log CSV) | imu");
+  con.println("go | stop | m S T (manual speed,turn) | cal | sync 0/1 | tele 0/1/ms | imu");
+  con.println("rec (log CSV) | clearlog | setstart (offset and heading = 0 here)");
   con.println("kp/ki/kd/iz X (wheel PID) | sp/si/sd X (sync PID) | cruise X | acc X (ramp) | gains");
   con.println("save (to flash) | load (from flash) | defaults (erase saved + reboot)");
 }
@@ -73,7 +74,9 @@ void runCmd(char *s) {
   else if (!strcmp(cmd, "tele"))     { telemetry = x != 0; if (x >= 10) teleMs = (uint16_t)x; else if (x) teleMs = TELEMETRY_MS; }
   else if (!strcmp(cmd, "gains"))    { printGains(); }
   else if (!strcmp(cmd, "rec"))      { dumpRec(); }
-  else if (!strcmp(cmd, "imu"))      { imuStatus(con); }
+  else if (!strcmp(cmd, "clearlog")) { recClear(); con.println("Log cleared."); }
+  else if (!strcmp(cmd, "setstart")) { setStartPoint(); con.println("Start point set: offset, distance and heading are 0 here."); }
+  else if (!strcmp(cmd, "imu"))      { imuStatus(con); odoStatus(con); }
   else if (!strcmp(cmd, "save"))     { settingsSave(con); }
   else if (!strcmp(cmd, "load"))     { settingsLoad(con); pidL.reset(); pidR.reset(); resetSync(); printGains(); }
   else if (!strcmp(cmd, "defaults")) { stopRobot(); settingsClear(con); restartAt = millis() + 500; }
