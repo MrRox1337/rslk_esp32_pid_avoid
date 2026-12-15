@@ -100,7 +100,7 @@ The finished robot weighs about 390 g.
 | **Cruise speed** | AUTO mode's driving speed, set by the web slider and saved to flash |
 | **IMU / IMUPLUS** | Inertial measurement unit. IMUPLUS is the BNO055 mode that fuses the gyro and accelerometer on the chip, without the magnetometer |
 | **NVS / Preferences** | The ESP32's non-volatile storage in flash, where settings are saved |
-| **Flight recorder** | A RAM buffer of the last 60 s of driving data at 20 Hz, downloadable as CSV |
+| **Flight recorder** | A RAM buffer of up to 60 s of driving data at 20 Hz, downloadable as CSV. It's cleared each time AUTO starts, or by **Clear log**. Manual drives are added to the current log |
 
 ## Electrical circuit diagram
 
@@ -247,14 +247,28 @@ If there's no `wifi_secrets.h`, or the robot can't join within 15 s, it creates 
 - SSID: `RSLK-ESP32`
 - Password: `rslk1234`
 
-Join it and open **http://192.168.4.1**. The robot stops whenever the WiFi link drops. The page has:
+Join it and open **http://192.168.4.1**. The robot stops whenever the WiFi link drops.
 
-- **Live status:** mode, distance, target and actual speed of each wheel, sync error, PWM, lane offset, and IMU heading.
-- **Buttons:** GO, STOP, Calibrate, Gains, Save, and Log (downloads the flight recorder as CSV).
-- **Hold-to-drive pad with a speed slider.**
-  - The slider also sets the AUTO cruise speed. It's saved to flash 3 s after you stop moving it, and restored when the page loads.
-  - The robot stops when you release the button, after 500 ms without updates, or when the WiFi link drops.
-- **Command box:** accepts any console command and shows its output.
+The page is laid out for a laptop screen in three columns. It drops to two columns on narrower windows, and to one on a
+phone:
+
+| Area | What it has |
+|---|---|
+| Top bar | Mode, link status, the **Telemetry** checkbox, **Download log**, **Clear log**, **GO (auto)** and **STOP**. Space or Esc also stops the robot |
+| Left column | Live status (distance, lane offset, heading, sync error, wheel targets and speeds, PWM, log length), and the hold-to-drive pad with the speed slider |
+| Middle column | Live graphs: both wheels' target and measured speed together, each wheel on its own, and the **offset from lane** with the original and passing lanes marked. A window option shows the last 10 s, the last 30 s or the whole log |
+| Right column | Settings: wheel PID gains and integral zone, the wheel-sync on/off switch and its gains, acceleration, and serial telemetry rate. Below that, **Save to flash**, **Reload saved**, **Calibrate…** and **Factory defaults…**, then the console |
+
+- **Settings:** each one applies as soon as you change it. An *unsaved* badge appears until you press **Save to flash**.
+  Every change also shows in the console as the equivalent command, such as `kp 0.15`.
+- **Calibrate** and **Factory defaults** ask for confirmation first. Calibrate reminds you to lift the wheels.
+- **Speed slider:** also sets the AUTO cruise speed. It's saved to flash 3 s after you stop moving it, and restored when
+  the page loads.
+- **Drive pad:** the robot stops when you release the button, after 500 ms without updates, or when the WiFi link drops.
+- **Clear log** empties the flight recorder at any time. It asks first if the log hasn't been downloaded.
+- **Telemetry checkbox:** while it's ticked, the graphs stream the flight recorder at 20 Hz. Starting AUTO also checks
+  whether you've downloaded the current log. If you haven't, it offers to download it first, because **every AUTO run
+  starts a new log**. The page remembers the setting in the browser.
 
 ## Auto mode (overtaking)
 
@@ -352,6 +366,18 @@ has an integrator clamp, and the wheel PIDs also have an integral zone, a form o
 | Left / right wheel speed | Speed error (ticks/s) → PWM, on top of the feedforward | 0.15, 1.0, 0.002 | Integrator ±120 PWM, integrates only while the error < 250 ticks/s |
 | Wheel sync | Distance error (ticks) → speed correction (ticks/s) | 12, 1.0, 0 | Integrator ±1200, output ±30% of top speed |
 
+How they connect:
+- **Reference:** the speed and turn commands are scaled to ticks/s, ramped, and mixed into a target for each wheel.
+- **Wheel speed loops:** each wheel's loop turns its target into PWM, with feedforward plus PID.
+- **Sync loop:** compares how far the left and right wheels have travelled with what the commanded turn should have
+  produced, and moves a correction from one wheel's target to the other's.
+
+<p align="center">
+  <img src="docs/img/control_loops.svg" alt="Control block diagram: reference input, scaling, setpoint ramps and mixer feed left and right wheel speed loops (feedforward plus PID, PWM limit, motor, encoder, speed estimate); a wheel-sync loop compares left minus right travel with the integral of the commanded difference and corrects both wheel targets" width="860"><br>
+  <em>Figure 8. Control system block diagram. Drawn from <code>controlStep()</code> and <code>wheelOut()</code> in
+  <a href="control.cpp">control.cpp</a>, with the gains and limits from <a href="config.h">config.h</a>.</em>
+</p>
+
 Steering in auto mode (lane keeping and the overtake path) is a proportional controller on heading. Its gain scales with
 speed, so the path is the same at any speed.
 
@@ -370,7 +396,7 @@ overshoots while it unwinds. With it, the integrator only works near the target:
 
 <p align="center">
   <img src="docs/img/pid_step_response.svg" alt="Step response of the left wheel before and after tuning" width="760"><br>
-  <em>Figure 8. Left wheel step response, wheels off the ground. Baseline: tuner run 1
+  <em>Figure 9. Left wheel step response, wheels off the ground. Baseline: tuner run 1
   (<a href="docs/data/tune_run001.csv">docs/data/tune_run001.csv</a>). Tuned: run 18
   (<a href="docs/data/tune_run018.csv">docs/data/tune_run018.csv</a>). Both are 100 Hz samples recorded by
   tools/pid_tuner.py.</em>
@@ -383,7 +409,7 @@ dropped to 2.8%:
 
 <p align="center">
   <img src="docs/img/spin_ramp.svg" alt="Spin in place: 43 percent overshoot without a setpoint ramp, 2.8 percent with it" width="760"><br>
-  <em>Figure 9. Left wheel during a spin in place, sync PID on. No ramp: tuner run 35
+  <em>Figure 10. Left wheel during a spin in place, sync PID on. No ramp: tuner run 35
   (<a href="docs/data/tune_run035.csv">docs/data/tune_run035.csv</a>). With a 20000 ticks/s² ramp: run 45
   (<a href="docs/data/tune_run045.csv">docs/data/tune_run045.csv</a>).</em>
 </p>
@@ -552,7 +578,8 @@ The same commands work over serial and on the web page.
 | `tele 0/1/N` | Turn serial telemetry off / on, or on every `N` ms (N ≥ 10). Works with the Serial Plotter |
 | `gains` | Print the current values |
 | `imu` | Print the BNO055 heading and calibration. Turning right should increase it; if not, set `IMU_SIGN = -1` |
-| `rec` | Print the flight recorder (last drive, up to 60 s at 20 Hz) as CSV. Also available at `/rec` and through the Log button on the web page |
+| `rec` | Print the flight recorder as CSV (up to 60 s at 20 Hz, cleared when AUTO starts). Also available at `/rec` and through **Download log** on the web page |
+| `clearlog` | Empty the flight recorder (the web page's **Clear log**) |
 | `save` / `load` | Write the current values to flash / reload the saved ones |
 | `defaults` | Erase the saved values and reboot with the `config.h` defaults |
 
@@ -576,8 +603,8 @@ Saved values take priority over `config.h`. If you change a default in `config.h
 | `web.*`, `web_page.h` | WiFi (hotspot or own access point), HTTP endpoints, control page |
 | `wifi_secrets.example.h` | Template for the git-ignored `wifi_secrets.h` |
 | `tools/pid_tuner.py` | PC-side step-test runner and live tuning dashboard |
-| `tools/make_readme_plots.py`, `tools/make_circuit_diagram.py`, `tools/make_architecture_diagrams.py` | Generate the figures in `docs/img/` |
-| `docs/data/` | Tuner runs used for Figures 8 and 9 |
+| `tools/make_readme_plots.py`, `tools/make_circuit_diagram.py`, `tools/make_architecture_diagrams.py`, `tools/make_control_diagram.py` | Generate the figures in `docs/img/` |
+| `docs/data/` | Tuner runs used for Figures 9 and 10 |
 | `logs/` | Flight recorder logs (`rslk_run.csv` bench run, `rslk_run_2.csv` floor run) |
 
 ## Regenerating the figures
@@ -586,12 +613,13 @@ The figures are static SVGs that switch to dark colours when GitHub (or your bro
 generated from the data files named in each caption:
 
 ```sh
-python tools/make_readme_plots.py       # Figures 1 and 5–9, from logs/rslk_run_2.csv and docs/data/
+python tools/make_readme_plots.py       # Figures 1, 5–7, 9 and 10, from logs/rslk_run_2.csv and docs/data/
 python tools/make_circuit_diagram.py    # Figure 2; update it if you change the pins in config.h
 python tools/make_architecture_diagrams.py   # Figures 3 and 4; update them if you change the module structure
+python tools/make_control_diagram.py         # Figure 8; update it if you change control.cpp
 ```
 
-To plot a new floor run, download it with the web page's **Log** button, save it over `logs/rslk_run_2.csv` (or change the
+To plot a new floor run, download it with the web page's **Download log** button, save it over `logs/rslk_run_2.csv` (or change the
 path in the script), and run the first command again.
 
 ## FAQ
