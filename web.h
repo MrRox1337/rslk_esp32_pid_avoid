@@ -5,9 +5,7 @@
 //   /drive?s=&t=  manual drive with dead-man timeout (used by the pad)
 //   /status    JSON telemetry
 //   /speed?v=  speed slider (cruise speed, saved after SPEED_SAVE_MS)
-//   /rec       flight recorder CSV of the current log
-//   /live?from=k  recorder rows from sample k as JSON (live graphs)
-//   /config    current tunable values as JSON (settings panel)
+//   /rec       flight recorder CSV of the last drive
 
 void webBegin();
 void webStep();   // call every loop

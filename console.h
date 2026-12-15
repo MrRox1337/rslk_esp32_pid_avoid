@@ -13,7 +13,6 @@ public:
 };
 extern TeePrint con;
 extern bool telemetry;
-extern uint16_t teleMs;    // serial telemetry period, ms
 
 void runCmd(char *line);   // modifies line (strtok)
 void printHelp();
