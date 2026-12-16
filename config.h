@@ -63,13 +63,15 @@ constexpr float MAX_HEAD_RAD = 0.7f;    // ~40 deg max heading away from the lan
 constexpr float TURN_FRAC    = 0.6f;    // max turn / speed: inner wheel >= 25% of outer, never stops
 constexpr float STOP_CM      = 20;      // MANUAL mode only: won't drive forward into something this close
 // Event rule: after GO, EVENT_COUNT events. The first comes EVENT_PERIOD_MS after GO, each next one EVENT_PERIOD_MS
-// after the previous event ends (3 s, 7 s, 11 s with a 1 s event). Each lasts EVENT_MS in total:
-// brake on a ramp, stay stopped, then speed back up on a ramp. The ramp rate is worked out at each event from the
-// speed at that moment so braking and recovery each take EVENT_RAMP_FRAC of the event. Then normal driving resumes.
+// after the previous event ends. Each event: brake on a ramp (EVENT_RAMP_MS), stand still for EVENT_STOP_MS
+// (timed from when both wheels have actually stopped), then speed back up on a ramp (EVENT_RAMP_MS).
+// The ramp rate is worked out at each event from the speed at that moment. Then normal driving resumes.
 constexpr uint8_t  EVENT_COUNT     = 3;
 constexpr uint16_t EVENT_PERIOD_MS = 3000;
-constexpr uint16_t EVENT_MS        = 1000;
-constexpr float    EVENT_RAMP_FRAC = 0.30f;  // 0.30 s braking + 0.40 s stopped + 0.30 s speeding up
+constexpr uint16_t EVENT_STOP_MS   = 1000;   // standing still, not counting braking and speeding up
+constexpr uint16_t EVENT_RAMP_MS   = 300;    // braking time, and again speeding-up time
+constexpr uint16_t EVENT_STOP_WAIT_MS = 900; // if the wheels still read as moving this long after braking
+                                             // starts, start the stop timer anyway
 constexpr uint16_t SONAR_MS    = 60;
 
 // ======================= WIFI / WEB =======================

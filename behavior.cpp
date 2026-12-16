@@ -14,6 +14,8 @@ static uint8_t eventsDone = 0;          // events finished in this AUTO run
 static int8_t  eventNo = 0;             // event in progress (1..EVENT_COUNT), 0 = none
 static unsigned long eventT0 = 0;
 static bool    eventResumed = false;    // recovery part of the event has started
+static unsigned long holdT0 = 0;        // when the wheels stopped in this event (0 = not yet)
+static unsigned long resumeT0 = 0;      // when speeding up started
 static float manSpeed = 0, manTurn = 0;
 static bool  deadmanOn = false;
 static unsigned long lastManual = 0;
@@ -142,11 +144,11 @@ static void avoidStep() {
 }
 
 // ---------- event rule ----------
-// EVENT_COUNT times, the robot stops for one EVENT_MS-long event. The first comes EVENT_PERIOD_MS after GO,
-// each next one EVENT_PERIOD_MS after the previous event ends (3 s, 7 s, 11 s):
-//   brake: speed ramps down to 0 (no step to zero), in EVENT_RAMP_FRAC of the event
-//   stop:  held at 0
-//   resume: the overtake logic runs again and the speed ramps back up, in EVENT_RAMP_FRAC of the event
+// EVENT_COUNT times, the robot stops for one event. The first comes EVENT_PERIOD_MS after GO,
+// each next one EVENT_PERIOD_MS after the previous event ends:
+//   brake: speed ramps down to 0 (no step to zero), in EVENT_RAMP_MS
+//   stop:  held at 0 for EVENT_STOP_MS, timed from when both wheels have stopped
+//   resume: the overtake logic runs again and the speed ramps back up, in EVENT_RAMP_MS
 // The overtake clock is frozen while stopped, so a pull-out or merge carries on where it left off.
 static void autoStep() {
   unsigned long now = millis();
@@ -154,24 +156,24 @@ static void autoStep() {
     eventNo = eventsDone + 1;
     eventT0 = now;
     eventResumed = false;
-    float rampSec = EVENT_RAMP_FRAC * EVENT_MS / 1000.0f;
+    holdT0 = 0;
+    float rampSec = EVENT_RAMP_MS / 1000.0f;
     float v0 = max(fabsf(rampSpeed()), CRUISE_SPEED / 255.0f * MAX_TPS);   // speed to brake from / return to
     setAccelOverride(v0 / rampSec);
   }
   if (!eventNo) { avoidStep(); return; }
 
-  unsigned long t = now - eventT0;
-  unsigned long resumeAt = (unsigned long)(EVENT_MS * (1 - EVENT_RAMP_FRAC));
-  if (t < resumeAt) {                    // brake and hold: ramp to zero, overtake clock frozen
-    drive(0, 0);
-    return;
-  }
-  if (!eventResumed) {                   // start of recovery: unfreeze the overtake clock
-    eventResumed = true;
-    stateT0 += t;
+  if (!eventResumed) {                   // brake and hold: ramp to zero, overtake clock frozen
+    if (!holdT0 && ((rampSpeed() == 0 && fabsf(velL) < STOP_VEL_TPS && fabsf(velR) < STOP_VEL_TPS) ||
+                    now - eventT0 >= EVENT_STOP_WAIT_MS))
+      holdT0 = now;                      // wheels have stopped: the stop timer starts
+    if (!holdT0 || now - holdT0 < EVENT_STOP_MS) { drive(0, 0); return; }
+    eventResumed = true;                 // start of recovery: unfreeze the overtake clock
+    resumeT0 = now;
+    stateT0 += now - eventT0;
   }
   avoidStep();                           // drives again; the override ramps the speed back up
-  if (t >= EVENT_MS) {                   // event over: normal ramp again
+  if (now - resumeT0 >= EVENT_RAMP_MS) { // event over: normal ramp again
     eventNo = 0;
     eventsDone++;
     countT0 = now;                       // the count to the next event starts now

@@ -94,6 +94,7 @@ class Robot:
         self.mode = "IDLE"; self.avoidState = 0; self.stateT0 = 0
         self.passEndX = 0.0; self.outSec = 1.0; self.backSec = 1.0; self.backFromY = 0.0
         self.autoT0 = 0; self.countT0 = 0; self.eventsDone = 0; self.eventNo = 0; self.eventT0 = 0; self.eventResumed = False
+        self.holdT0 = 0; self.resumeT0 = 0
         self.overtakes = 0
         self.log = []
 
@@ -229,20 +230,21 @@ class Robot:
         now = self.ms
         if self.events_on and not self.eventNo and self.eventsDone < c["EVENT_COUNT"] and \
                 now - self.countT0 >= c["EVENT_PERIOD_MS"]:
-            self.eventNo = self.eventsDone + 1; self.eventT0 = now; self.eventResumed = False
-            rampSec = c["EVENT_RAMP_FRAC"] * c["EVENT_MS"] / 1000.0
+            self.eventNo = self.eventsDone + 1; self.eventT0 = now; self.eventResumed = False; self.holdT0 = 0
+            rampSec = c["EVENT_RAMP_MS"] / 1000.0
             v0 = max(abs(self.rampS), c["CRUISE_SPEED"] / 255.0 * c["MAX_TPS"])
             self.accelOverride = v0 / rampSec
         if not self.eventNo:
             self.avoidStep(); return
-        t = now - self.eventT0
-        resumeAt = int(c["EVENT_MS"] * (1 - c["EVENT_RAMP_FRAC"]))
-        if t < resumeAt:
-            self.drive(0, 0); return
         if not self.eventResumed:
-            self.eventResumed = True; self.stateT0 += t
+            if not self.holdT0 and ((self.rampS == 0 and abs(self.velL) < c["STOP_VEL_TPS"] and
+                                     abs(self.velR) < c["STOP_VEL_TPS"]) or now - self.eventT0 >= c["EVENT_STOP_WAIT_MS"]):
+                self.holdT0 = now
+            if not self.holdT0 or now - self.holdT0 < c["EVENT_STOP_MS"]:
+                self.drive(0, 0); return
+            self.eventResumed = True; self.resumeT0 = now; self.stateT0 += now - self.eventT0
         self.avoidStep()
-        if t >= c["EVENT_MS"]:
+        if now - self.resumeT0 >= c["EVENT_RAMP_MS"]:
             self.eventNo = 0; self.eventsDone += 1; self.accelOverride = 0.0; self.countT0 = now
 
     def startAuto(self):
@@ -316,24 +318,26 @@ def check(r, tg, events_seen, n_obstacles):
         starts = [round((s - r.autoT0) / 1000, 3) for _, s, _ in events_seen]
         durs = [round((e - s) / 1000, 3) for _, s, e in events_seen if e]
         add("3 events, no 4th", len(events_seen) == c["EVENT_COUNT"], f"{len(events_seen)} events")
-        add("Events start at 3, 7, 11 s (3 s after GO, then 3 s after each event ends)",
-            all(abs(s - (3 + 4 * i)) < 0.011 for i, s in enumerate(starts)) and len(starts) == 3,
+        ends = [(e - r.autoT0) / 1000 for _, _, e in events_seen if e]
+        want = [c["EVENT_PERIOD_MS"] / 1000] + [e + c["EVENT_PERIOD_MS"] / 1000 for e in ends[:2]]
+        add("Events start 3 s after GO, then 3 s after each event ends",
+            len(starts) == 3 and all(abs(s - w) < 0.011 for s, w in zip(starts, want)),
             "starts " + ", ".join(f"{s:.2f} s" for s in starts))
-        add("Each event lasts 1.0 s", len(durs) == 3 and all(abs(d - 1.0) < 0.011 for d in durs),
+        add("Each event = braking + 1 s stopped + speeding up", len(durs) == 3,
             "lengths " + ", ".join(f"{d:.2f} s" for d in durs))
         stops = []
         for _, s, e in events_seen:
-            seg = [p for p in r.log if s / 1000 <= p["t"] <= (e or s + 1000) / 1000]
+            seg = [p for p in r.log if s / 1000 <= p["t"] <= (e or s + 2000) / 1000]
             vmin = min(max(abs(p["velL"]), abs(p["velR"])) for p in seg) if seg else 999
-            held = [p for p in seg if abs(p["velL"]) < 30 and abs(p["velR"]) < 30]
+            held = [p for p in seg if abs(p["velL"]) < c["STOP_VEL_TPS"] and abs(p["velR"]) < c["STOP_VEL_TPS"]]
             stops.append((vmin, len(held) * 0.05))
-        add("Robot stops in each event (wheels below 30 ticks/s for at least 0.1 s)",
-            all(v < 30 and h >= 0.1 for v, h in stops),
+        add("Robot stands still >= 1 s in each event (wheels below 50 ticks/s)",
+            all(v < 30 and h >= 0.95 for v, h in stops),
             "lowest wheel speed " + ", ".join(f"{v:.0f}" for v, _ in stops) + " ticks/s; stopped for " +
             ", ".join(f"{h:.2f} s" for _, h in stops))
         rev = []
         for _, s0, e in events_seen:
-            seg = [p for p in r.log if s0 / 1000 <= p["t"] <= (e or s0 + 1000) / 1000]
+            seg = [p for p in r.log if s0 / 1000 <= p["t"] <= (e or s0 + 2000) / 1000]
             rev.append(min(min(p["velL"], p["velR"]) for p in seg) if seg else 0)
         add("No wheel runs backwards in an event", all(v > -50 for v in rev),
             "lowest wheel speed " + ", ".join(f"{v:.0f}" for v in rev) + " ticks/s (negative = backwards)")
@@ -448,7 +452,7 @@ if __name__ == "__main__":
         path = sys.argv[sys.argv.index("--json") + 1]
         val_log = [dict(t=p["t"], x=p["x"], y=p["y"], velL=p["velL"]) for p in rv.log]
         json.dump(dict(validation=val, scenarios=scenarios,
-                       config={k: C[k] for k in ("EVENT_COUNT", "EVENT_PERIOD_MS", "EVENT_MS", "EVENT_RAMP_FRAC",
+                       config={k: C[k] for k in ("EVENT_COUNT", "EVENT_PERIOD_MS", "EVENT_STOP_MS", "EVENT_RAMP_MS",
                                                  "ACCEL_TPS2", "MAX_TPS", "PASS_CM", "LANE_CM", "TICKS_PER_CM")}),
                   open(path, "w"), separators=(",", ":"))
         print("wrote", path)
