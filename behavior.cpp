@@ -209,12 +209,12 @@ static void recordStep() {
   if (mode == IDLE || now - last < REC_MS) return;
   last = now;
   Sample &s = rec[recHead];
-  s = {now, (uint8_t)mode, (uint8_t)avoidState,
+  s = {now, (uint8_t)mode, (uint8_t)avoidState, (uint8_t)eventNo,
        (int16_t)constrain(odoX * 10, -32000, 32000), (int16_t)constrain(laneY * 10, -32000, 32000),
        (int16_t)constrain(degrees(odoPsi) * 10, -32000, 32000),
        (int16_t)constrain(degrees(encPsi) * 10, -32000, 32000),
        (int16_t)tgtL, (int16_t)velL, (int16_t)tgtR, (int16_t)velR,
-       (int16_t)outL, (int16_t)outR, (int16_t)constrain(syncErr, -32000, 32000), (int16_t)(distCm * 10), (uint8_t)eventNo};
+       (int16_t)outL, (int16_t)outR, (int16_t)constrain(syncErr, -32000, 32000), (int16_t)(distCm * 10)};
   recHead = (recHead + 1) % REC_N;
   if (recLen < REC_N) recLen++;
   recTot++;
