@@ -26,10 +26,17 @@ constexpr float    VEL_ALPHA = 0.3f;   // velocity low-pass filter
 inline float MAX_TPS = 2825.4f;        // ticks/s at PWM 255 (4x counting) -> "cal" measures it
 inline float ACCEL_TPS2 = 3000.0f;     // forward speed ramp, ticks/s per second (0 = off) -> "acc X"
 constexpr float TURN_ACCEL_TPS2 = 20000.0f;   // ramp on the turn part only (keeps spins from overshooting)
+constexpr float STOP_VEL_TPS = 50;            // motors switch off once both wheels are slower than this (ticks/s)
 
 // PID gains (kp, ki, kd, integral limit) -- see control.cpp
 #define WHEEL_PID_GAINS 0.15f, 1.0f, 0.002f, 120.0f   // ticks/s error -> PWM
 #define WHEEL_I_ZONE    250.0f   // ticks/s; wheel integrator only runs inside this error band (0 = off)
+// Adaptive feedforward: while a wheel moves, the steady part of its integrator is moved into a learned
+// feedforward gain correction, so the feedforward matches the real motor (floor, battery) and stops/restarts
+// don't reverse or overshoot. The motor command doesn't change when it moves.
+constexpr float FF_LEARN_RATE    = 1.0f;    // 1/s: fraction of the integrator moved per second
+constexpr float FF_LEARN_MIN_TPS = 300;     // only learn above this target speed
+constexpr float FF_CORR_MAX      = 0.07f;   // PWM per tick/s; the base feedforward is 255 / MAX_TPS (~0.09)
 #define SYNC_PID_GAINS  12.0f, 1.0f,  0.0f, 1200.0f  // tick error -> ticks/s correction
 
 // ======================= GEOMETRY (odometry) =======================
@@ -55,6 +62,14 @@ constexpr float LOOK_CM      = 20;      // lane-keeping look-ahead (bigger = gen
 constexpr float MAX_HEAD_RAD = 0.7f;    // ~40 deg max heading away from the lane
 constexpr float TURN_FRAC    = 0.6f;    // max turn / speed: inner wheel >= 25% of outer, never stops
 constexpr float STOP_CM      = 20;      // MANUAL mode only: won't drive forward into something this close
+// Event rule: after GO, EVENT_COUNT events. The first comes EVENT_PERIOD_MS after GO, each next one EVENT_PERIOD_MS
+// after the previous event ends (3 s, 7 s, 11 s with a 1 s event). Each lasts EVENT_MS in total:
+// brake on a ramp, stay stopped, then speed back up on a ramp. The ramp rate is worked out at each event from the
+// speed at that moment so braking and recovery each take EVENT_RAMP_FRAC of the event. Then normal driving resumes.
+constexpr uint8_t  EVENT_COUNT     = 3;
+constexpr uint16_t EVENT_PERIOD_MS = 3000;
+constexpr uint16_t EVENT_MS        = 1000;
+constexpr float    EVENT_RAMP_FRAC = 0.30f;  // 0.30 s braking + 0.40 s stopped + 0.30 s speeding up
 constexpr uint16_t SONAR_MS    = 60;
 
 // ======================= WIFI / WEB =======================

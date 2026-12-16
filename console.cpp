@@ -35,6 +35,8 @@ static void printGains() {
              syncEnabled ? "on" : "off");
   con.printf("MAX_TPS = %.1f  flipEnc L/R = %d/%d  cruise = %d  accel = %.0f\n",
              MAX_TPS, FLIP_ENC_L, FLIP_ENC_R, CRUISE_SPEED, ACCEL_TPS2);
+  con.printf("feedforward = %.4f PWM per tick/s, learned correction L/R = %+.4f / %+.4f\n",
+             255.0 / MAX_TPS, ffCorrection(true), ffCorrection(false));
   if (settingsDirty) con.println("(unsaved changes - type 'save' to keep them)");
 }
 

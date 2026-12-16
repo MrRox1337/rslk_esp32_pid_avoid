@@ -9,6 +9,11 @@ AvoidState avoidState = CRUISE;
 float laneY = 0;
 
 static unsigned long stateT0 = 0;
+static unsigned long countT0 = 0;       // start of the count to the next event: GO, then the end of each event
+static uint8_t eventsDone = 0;          // events finished in this AUTO run
+static int8_t  eventNo = 0;             // event in progress (1..EVENT_COUNT), 0 = none
+static unsigned long eventT0 = 0;
+static bool    eventResumed = false;    // recovery part of the event has started
 static float manSpeed = 0, manTurn = 0;
 static bool  deadmanOn = false;
 static unsigned long lastManual = 0;
@@ -76,6 +81,8 @@ static void setAvoidState(AvoidState s) {
 void stopRobot() {
   mode = IDLE;
   deadmanOn = false;
+  eventNo = 0;
+  setAccelOverride(0);
 }
 
 void startAuto() {
@@ -84,6 +91,10 @@ void startAuto() {
   deadmanOn = false;
   odoReset();                 // the lane is wherever the robot is pointing now
   setAvoidState(CRUISE);
+  countT0 = millis();
+  eventsDone = 0;
+  eventNo = 0;
+  setAccelOverride(0);
 }
 
 void setManual(float speed, float turn, bool deadman) {
@@ -130,10 +141,48 @@ static void avoidStep() {
   }
 }
 
+// ---------- event rule ----------
+// EVENT_COUNT times, the robot stops for one EVENT_MS-long event. The first comes EVENT_PERIOD_MS after GO,
+// each next one EVENT_PERIOD_MS after the previous event ends (3 s, 7 s, 11 s):
+//   brake: speed ramps down to 0 (no step to zero), in EVENT_RAMP_FRAC of the event
+//   stop:  held at 0
+//   resume: the overtake logic runs again and the speed ramps back up, in EVENT_RAMP_FRAC of the event
+// The overtake clock is frozen while stopped, so a pull-out or merge carries on where it left off.
+static void autoStep() {
+  unsigned long now = millis();
+  if (!eventNo && eventsDone < EVENT_COUNT && now - countT0 >= EVENT_PERIOD_MS) {
+    eventNo = eventsDone + 1;
+    eventT0 = now;
+    eventResumed = false;
+    float rampSec = EVENT_RAMP_FRAC * EVENT_MS / 1000.0f;
+    float v0 = max(fabsf(rampSpeed()), CRUISE_SPEED / 255.0f * MAX_TPS);   // speed to brake from / return to
+    setAccelOverride(v0 / rampSec);
+  }
+  if (!eventNo) { avoidStep(); return; }
+
+  unsigned long t = now - eventT0;
+  unsigned long resumeAt = (unsigned long)(EVENT_MS * (1 - EVENT_RAMP_FRAC));
+  if (t < resumeAt) {                    // brake and hold: ramp to zero, overtake clock frozen
+    drive(0, 0);
+    return;
+  }
+  if (!eventResumed) {                   // start of recovery: unfreeze the overtake clock
+    eventResumed = true;
+    stateT0 += t;
+  }
+  avoidStep();                           // drives again; the override ramps the speed back up
+  if (t >= EVENT_MS) {                   // event over: normal ramp again
+    eventNo = 0;
+    eventsDone++;
+    countT0 = now;                       // the count to the next event starts now
+    setAccelOverride(0);
+  }
+}
+
 // ---------- flight recorder ----------
 struct Sample {
   uint32_t ms;
-  uint8_t  mode, state;
+  uint8_t  mode, state, event;           // event: 0, or the event number in progress
   int16_t  x, y, psi, encPsi;            // mm, mm, 0.1 deg (heading used, encoder-only heading)
   int16_t  tgtL, velL, tgtR, velR;       // ticks/s
   int16_t  outL, outR, sync, dist;       // PWM, ticks, mm
@@ -163,7 +212,7 @@ static void recordStep() {
        (int16_t)constrain(degrees(odoPsi) * 10, -32000, 32000),
        (int16_t)constrain(degrees(encPsi) * 10, -32000, 32000),
        (int16_t)tgtL, (int16_t)velL, (int16_t)tgtR, (int16_t)velR,
-       (int16_t)outL, (int16_t)outR, (int16_t)constrain(syncErr, -32000, 32000), (int16_t)(distCm * 10)};
+       (int16_t)outL, (int16_t)outR, (int16_t)constrain(syncErr, -32000, 32000), (int16_t)(distCm * 10), (uint8_t)eventNo};
   recHead = (recHead + 1) % REC_N;
   if (recLen < REC_N) recLen++;
   recTot++;
@@ -184,16 +233,16 @@ bool recLive(long k, char *buf, size_t n) {
 }
 
 void recHeader(char *buf, size_t n) {
-  snprintf(buf, n, "t_s,mode,x_cm,y_cm,heading_deg,enc_heading_deg,tgtL,velL,tgtR,velR,outL,outR,syncErr,dist_cm\n");
+  snprintf(buf, n, "t_s,mode,x_cm,y_cm,heading_deg,enc_heading_deg,tgtL,velL,tgtR,velR,outL,outR,syncErr,dist_cm,event\n");
 }
 
 void recLine(int i, char *buf, size_t n) {
   static const char *names[] = {"idle", "cruise", "overtake", "merge", "manual"};
   const Sample &s = rec[(recHead - recLen + i + REC_N) % REC_N];
   int m = s.mode == AUTO ? 1 + s.state : s.mode == MANUAL ? 4 : 0;
-  snprintf(buf, n, "%.2f,%s,%.1f,%.1f,%.1f,%.1f,%d,%d,%d,%d,%d,%d,%d,%.1f\n",
+  snprintf(buf, n, "%.2f,%s,%.1f,%.1f,%.1f,%.1f,%d,%d,%d,%d,%d,%d,%d,%.1f,%d\n",
            (s.ms - recT0) / 1000.0, names[m], s.x / 10.0, s.y / 10.0, s.psi / 10.0, s.encPsi / 10.0,
-           s.tgtL, s.velL, s.tgtR, s.velR, s.outL, s.outR, s.sync, s.dist / 10.0);
+           s.tgtL, s.velL, s.tgtR, s.velR, s.outL, s.outR, s.sync, s.dist / 10.0, s.event);
 }
 
 void behaviorStep() {
@@ -201,7 +250,7 @@ void behaviorStep() {
   if (deadmanOn && millis() - lastManual > WEB_DRIVE_TIMEOUT_MS) stopRobot();
 
   if (mode == AUTO) {
-    avoidStep();
+    autoStep();
   } else if (mode == MANUAL) {
     // Straight commands hold the heading they started with (gyro), so forward and reverse
     // stay straight even when a wheel slips. Works the same in reverse: turn > 0 always turns right.
@@ -223,5 +272,7 @@ void behaviorStep() {
 const char *modeName() {
   static const char *names[] = {"IDLE", "AUTO", "MANUAL"};
   static const char *avoid[] = {"AUTO/cruise", "AUTO/overtake", "AUTO/merge"};
+  static char ev[24];
+  if (mode == AUTO && eventNo) { snprintf(ev, sizeof(ev), "AUTO/event %d/%d", eventNo, EVENT_COUNT); return ev; }
   return mode == AUTO ? avoid[avoidState] : names[mode];
 }

@@ -15,6 +15,10 @@ static float cmdSpeed = 0, cmdTurn = 0;
 static long  posL = 0, posR = 0, lastPosL = 0, lastPosR = 0;
 static float expectedDiff = 0;
 static float rampS = 0, rampT = 0;     // ramped forward / turn parts of the targets, ticks/s
+static float accelOverride = 0;        // ticks/s^2, replaces ACCEL_TPS2 while > 0 (event stops)
+
+void setAccelOverride(float tps2) { accelOverride = tps2; }
+float rampSpeed() { return rampS; }
 
 void drive(float speed, float turn) {
   turn = constrain(turn, -255, 255);
@@ -31,9 +35,19 @@ void resetSync() {
 
 void getPositions(long &l, long &r) { l = posL; r = posR; }
 
-static int wheelOut(float setpoint, float vel, PID &pid, float dt) {
-  float ff = setpoint / MAX_TPS * 255.0;
+static float ffCorrL = 0, ffCorrR = 0;   // learned feedforward gain correction, PWM per tick/s
+
+float ffCorrection(bool left) { return left ? ffCorrL : ffCorrR; }
+
+static int wheelOut(float setpoint, float vel, PID &pid, float &ffCorr, float dt) {
+  float ff = setpoint * (255.0 / MAX_TPS + ffCorr);
   float u  = ff + pid.update(setpoint - vel, dt);
+  if (fabsf(setpoint) > FF_LEARN_MIN_TPS) {        // move the integrator's steady part into the feedforward gain
+    float x = FF_LEARN_RATE * dt * pid.iTerm;      // (ff gains x, integrator loses x: u is unchanged)
+    float next = constrain(ffCorr + x / setpoint, -FF_CORR_MAX, FF_CORR_MAX);
+    pid.iTerm -= (next - ffCorr) * setpoint;
+    ffCorr = next;
+  }
   return (int)constrain(u, -255, 255);
 }
 
@@ -56,17 +70,22 @@ static void controlStep(float dt) {
   // Stopping uses the same ramp, so the robot slows down instead of braking hard.
   // While the speed ramps, the turn is scaled with it so the curve stays the same and the
   // slow wheel never runs backwards (pure spins, wantS == 0, are not scaled).
-  float stepS = ACCEL_TPS2 * dt, stepT = TURN_ACCEL_TPS2 * dt;
+  float accel = accelOverride > 0 ? accelOverride : ACCEL_TPS2;
+  float stepS = accel * dt, stepT = TURN_ACCEL_TPS2 * dt;
   float prevS = rampS;
-  rampS = ACCEL_TPS2 > 0 ? rampS + constrain(wantS - rampS, -stepS, stepS) : wantS;
+  rampS = accel > 0 ? rampS + constrain(wantS - rampS, -stepS, stepS) : wantS;
   if (wantS == 0 && wantT == 0 && prevS != 0) {
-    rampT *= rampS / prevS;                // stopping from a curve: shrink the turn with the speed,
+    float k = rampS / prevS;
+    rampT *= k;                            // stopping from a curve: shrink the turn with the speed,
+    pidL.iTerm *= k; pidR.iTerm *= k;      // and the wheel integrators too, so they never drive a wheel backwards
   } else {                                 // both wheels reach 0 together along the same curve
     float turnGoal = wantS != 0 ? wantT * constrain(rampS / wantS, 0.0f, 1.0f) : wantT;
     rampT += constrain(turnGoal - rampT, -stepT, stepT);
   }
 
-  if (rampS == 0 && rampT == 0) {          // fully stopped: motors off, controllers reset
+  // Fully stopped: motors off, controllers reset. Until the wheels have actually slowed below
+  // STOP_VEL_TPS, the loop keeps braking them towards the zero target instead of letting them coast.
+  if (rampS == 0 && rampT == 0 && fabsf(velL) < STOP_VEL_TPS && fabsf(velR) < STOP_VEL_TPS) {
     tgtL = tgtR = 0;
     setMotors(0, 0);
     outL = outR = 0;
@@ -83,8 +102,8 @@ static void controlStep(float dt) {
   float corr = syncEnabled ? pidSync.update(syncErr, dt) : 0;
   corr = constrain(corr, -0.3 * MAX_TPS, 0.3 * MAX_TPS);
 
-  outL = wheelOut(tgtL - corr, velL, pidL, dt);
-  outR = wheelOut(tgtR + corr, velR, pidR, dt);
+  outL = wheelOut(tgtL - corr, velL, pidL, ffCorrL, dt);
+  outR = wheelOut(tgtR + corr, velR, pidR, ffCorrR, dt);
   setMotors(outL, outR);
 }
 
@@ -113,6 +132,7 @@ void calibrate(Print &out) {
   FLIP_ENC_L = tl < 0;
   FLIP_ENC_R = tr < 0;
   MAX_TPS = min(fabs(tl), fabs(tr)) * 255.0 / 200.0;
+  ffCorrL = ffCorrR = 0;             // new MAX_TPS: learn the correction again
 
   out.printf("Left raw ticks/s: %.1f   Right raw ticks/s: %.1f\n", tl, tr);
   out.printf("-> FLIP_ENC_L = %s\n-> FLIP_ENC_R = %s\n-> MAX_TPS = %.1f\n",
